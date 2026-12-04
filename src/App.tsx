@@ -1,15 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Tractor, Search, MapPin, Calendar, Star, DollarSign, IndianRupee, Wrench, Menu, X, ChevronRight, CheckCircle2, ShieldCheck, MessageSquare, Download, Heart, AlertCircle, Sparkles, UserCheck, BarChart3, Eye, EyeOff, Lock, Mail, User as UserIcon, KeyRound, RotateCw, ArrowLeft, Database, Terminal, LogOut, FileText, Check, Clock, Bookmark, TrendingUp, Phone } from 'lucide-react';
+import { XCircle, Tractor, Search, MapPin, Calendar, Star, DollarSign, IndianRupee, Wrench, Menu, X, ChevronRight, CheckCircle2, ShieldCheck, MessageSquare, Download, Heart, AlertCircle, Sparkles, UserCheck, BarChart3, Eye, EyeOff, Lock, Mail, User as UserIcon, KeyRound, RotateCw, ArrowLeft, Database, Terminal, LogOut, FileText, Check, Clock, Bookmark, TrendingUp, Phone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { auth, googleProvider, signInWithPopup, signOut as firebaseSignOut, onAuthStateChanged } from './lib/firebase';
+import { auth, googleProvider, signInWithPopup, signOut as firebaseSignOut } from './lib/firebase';
 import { CalendarPicker } from './components/CalendarPicker';
 import { RentalEarningsDashboard } from './components/RentalEarningsDashboard';
 import { UserProfileModal } from './components/UserProfileModal';
 import { PasswordRequirementsIndicator } from './components/PasswordRequirementsIndicator';
 import { generateRentalReceiptPDF } from './lib/pdfReceipt';
-import { getSavedSession, saveSession, clearSession, registerManualUser, loginManualUser, resetPasswordManualUser, loginAsGoogleUser, requestVerificationCode, verifyCode, checkUserExists, clearAllWebsiteDataAndLogins, updateManualUserProfile, validateStrongPassword } from './lib/manualAuth';
+import { getSavedSession, saveSession, clearSession, registerManualUser, loginManualUser, resetPasswordManualUser, loginWithGoogleIdToken, requestVerificationCode, verifyCode, checkUserExists, clearAllWebsiteDataAndLogins, validateStrongPassword } from './lib/manualAuth';
 import { resolveEquipmentImage, handleImageError, DEFAULT_CATEGORY_IMAGES } from './lib/equipmentImages';
-import { apiFetch } from './lib/api';
+import { apiFetch, SESSION_EXPIRED_EVENT } from './lib/api';
 
 export interface Equipment {
   id: number;
@@ -34,11 +34,8 @@ const INITIAL_EQUIPMENT: Equipment[] = [
     category: "Tractors", 
     price: 4200, 
     location: "Springfield Farm, 5 miles away", 
-    address: "Plot 14, Springfield Agro Yard, Near GT Canal Road, District 4",
     owner: "Robert K.", 
     ownerId: "seed_robert", 
-    ownerPhone: "+91 98251 44102",
-    ownerEmail: "robert.k@springfieldfarm.com",
     rating: 4.8, 
     image: DEFAULT_CATEGORY_IMAGES.Tractors, 
     description: "Reliable 50 HP tractor suitable for heavy tillage and haulage. Well maintained and regularly serviced." 
@@ -49,11 +46,8 @@ const INITIAL_EQUIPMENT: Equipment[] = [
     category: "Tillage", 
     price: 1700, 
     location: "Miller's Ranch, 12 miles away", 
-    address: "Miller's Agricultural Yard, North Canal Bypass, Sector 9",
     owner: "Sarah M.", 
     ownerId: "seed_sarah", 
-    ownerPhone: "+91 98762 11093",
-    ownerEmail: "sarah.m@farms.in",
     rating: 4.5, 
     image: DEFAULT_CATEGORY_IMAGES.Tillage, 
     description: "Perfect for breaking up virgin land and chopping up crop residue." 
@@ -64,11 +58,8 @@ const INITIAL_EQUIPMENT: Equipment[] = [
     category: "Harvesters", 
     price: 16500, 
     location: "Oakhaven Fields, 8 miles away", 
-    address: "Oakhaven Fields, Agro Complex 3, Highway 27 Junction",
     owner: "Jim B.", 
     ownerId: "seed_jim", 
-    ownerPhone: "+91 94280 55431",
-    ownerEmail: "jim.b@harvesters.in",
     rating: 4.9, 
     image: DEFAULT_CATEGORY_IMAGES.Harvesters, 
     description: "High-capacity automated combine harvester. Excellent for large-scale wheat and corn harvesting." 
@@ -79,11 +70,8 @@ const INITIAL_EQUIPMENT: Equipment[] = [
     category: "Seeding", 
     price: 2900, 
     location: "Pine Valley, 3 miles away", 
-    address: "Pine Valley Agro Depot, Village Rampur Post",
     owner: "Elena W.", 
     ownerId: "seed_elena", 
-    ownerPhone: "+91 99042 77819",
-    ownerEmail: "elena.w@agri.in",
     rating: 4.7, 
     image: DEFAULT_CATEGORY_IMAGES.Seeding, 
     description: "Ensures uniform seed placement at precise depths. Greatly improves germination rates." 
@@ -94,11 +82,8 @@ const INITIAL_EQUIPMENT: Equipment[] = [
     category: "Irrigation", 
     price: 1250, 
     location: "Riverdale Farms, 6 miles away", 
-    address: "Riverdale Pump House, Canal Gate 4, East Bank",
     owner: "Tom H.", 
     ownerId: "seed_tom", 
-    ownerPhone: "+91 97123 88904",
-    ownerEmail: "tom.h@irrigation.in",
     rating: 4.2, 
     image: DEFAULT_CATEGORY_IMAGES.Irrigation, 
     description: "Gas-powered portable water pump. Moves up to 500 gallons per minute." 
@@ -109,11 +94,8 @@ const INITIAL_EQUIPMENT: Equipment[] = [
     category: "Tractors", 
     price: 3300, 
     location: "Green Acres, 2 miles away", 
-    address: "Green Acres Farmstead, Ring Road East, Near Agro Mandi",
     owner: "Lisa T.", 
     ownerId: "seed_lisa", 
-    ownerPhone: "+91 98980 23456",
-    ownerEmail: "lisa.t@farmland.in",
     rating: 4.6, 
     image: DEFAULT_CATEGORY_IMAGES.All, 
     description: "Versatile compact tractor ideal for small farms, landscaping, and loader work." 
@@ -236,21 +218,33 @@ export default function App() {
     return () => clearInterval(interval);
   }, [resendCooldown]);
 
-  // Restore the local session and load all application data from the Render/MongoDB API.
+  // Load application data from the API.
+  // Esc closes whichever modal is open
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      if (currentUser && !getSavedSession()) {
-        setUser({
-          uid: currentUser.uid,
-          displayName: currentUser.displayName || currentUser.email?.split('@')[0] || "Farmer",
-          email: currentUser.email,
-          photoURL: currentUser.photoURL,
-          isDemo: false
-        });
-        setShowAuthPage(false);
-      }
-    });
-    return () => unsubscribe();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setSelectedEquipment(null);
+      setListModalOpen(false);
+      setIsProfileModalOpen(false);
+      setReviewModalRental(null);
+      setReceiptModalRental(null);
+      setBookedRentalNotice(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // If the server rejects our token (expired / revoked), drop the local session cleanly.
+  useEffect(() => {
+    const onExpired = () => {
+      clearSession();
+      setUser(null);
+      setRentals([]);
+      setSavedEquipmentIds([]);
+      setAuthNotice('Your session expired. Please sign in again.');
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, []);
 
   useEffect(() => {
@@ -260,42 +254,54 @@ export default function App() {
         const items = (result.data || []).map(item => ({ ...item, image: resolveEquipmentImage(item.image, item.category) }));
         setEquipmentList(items.length ? items : INITIAL_EQUIPMENT);
       } catch (error) {
-        console.warn('MongoDB equipment load note:', error);
-        setEquipmentList(INITIAL_EQUIPMENT);
+        console.warn('Could not load equipment:', error);
+        setEquipmentList(prev => (prev.length ? prev : INITIAL_EQUIPMENT));
       }
     };
     loadEquipment();
-  }, []);
+  }, [user?.uid]);
 
   const [selectedEquipment, setSelectedEquipment] = useState<Equipment | null>(null);
   const [selectedOwner, setSelectedOwner] = useState<string | null>(null);
   const [rentals, setRentals] = useState<Rental[]>([]);
   const [savedEquipmentIds, setSavedEquipmentIds] = useState<number[]>([]);
-  const [reviews, setReviews] = useState<Review[]>([
-    { id: 'r1', equipmentId: 1, rating: 5, text: "Great tractor, handled the field perfectly and was very fuel efficient. Easy to operate.", author: "Sarah M.", date: "2026-08-15" },
-    { id: 'r2', equipmentId: 1, rating: 4, text: "Good condition, pick up was easy. A bit dusty but runs well.", author: "Tom H.", date: "2026-09-02" }
-  ]);
+  const [reviews, setReviews] = useState<Review[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Load rentals, reviews and saved items from MongoDB.
+  // Load reviews (public) and the signed-in user's own rentals / saved items.
   useEffect(() => {
     const loadData = async () => {
       try {
-        const userId = user?.uid ? `?userId=${encodeURIComponent(user.uid)}` : '';
-        const [rentalsRes, reviewsRes, savedRes] = await Promise.all([
-          apiFetch<{ data: Rental[] }>(`/api/app/rentals${userId}`),
-          apiFetch<{ data: Review[] }>('/api/app/reviews'),
-          apiFetch<{ data: { equipmentId: string }[] }>(`/api/app/saved${userId}`)
+        const reviewsRes = await apiFetch<{ data: Review[] }>('/api/app/reviews');
+        if (reviewsRes.data?.length) setReviews(reviewsRes.data.map((r: any) => ({ ...r, equipmentId: Number(r.equipmentId) })) as Review[]);
+      } catch (error) {
+        console.warn('Could not load reviews:', error);
+      }
+      if (!user) { setRentals([]); setSavedEquipmentIds([]); return; }
+      try {
+        const [rentalsRes, savedRes] = await Promise.all([
+          apiFetch<{ data: Rental[] }>('/api/app/rentals'),
+          apiFetch<{ data: { equipmentId: string }[] }>('/api/app/saved')
         ]);
         setRentals((rentalsRes.data || []) as Rental[]);
-        if (reviewsRes.data?.length) setReviews(reviewsRes.data.map((r: any) => ({ ...r, equipmentId: Number(r.equipmentId) })) as Review[]);
         setSavedEquipmentIds((savedRes.data || []).map(x => Number(x.equipmentId)));
       } catch (error) {
-        console.warn('MongoDB data load note:', error);
+        console.warn('Could not load your rentals:', error);
       }
     };
     loadData();
   }, [user?.uid]);
+
+  // Dates already booked for the equipment shown in the detail modal
+  const [bookedRanges, setBookedRanges] = useState<{ start: string; end: string }[]>([]);
+  useEffect(() => {
+    if (!selectedEquipment) { setBookedRanges([]); return; }
+    let cancelled = false;
+    apiFetch<{ data: { startDate: string; endDate: string }[] }>(`/api/app/equipment/${selectedEquipment.id}/availability`)
+      .then(r => { if (!cancelled) setBookedRanges((r.data || []).map(x => ({ start: x.startDate, end: x.endDate }))); })
+      .catch(() => { if (!cancelled) setBookedRanges([]); });
+    return () => { cancelled = true; };
+  }, [selectedEquipment?.id]);
 
   const [reviewModalRental, setReviewModalRental] = useState<Rental | null>(null);
   const [receiptModalRental, setReceiptModalRental] = useState<Rental | null>(null);
@@ -328,100 +334,60 @@ export default function App() {
     endDate: string,
     renterInfo?: { name?: string; phone?: string; email?: string }
   ) => {
-    const diffMs = new Date(endDate).getTime() - new Date(startDate).getTime();
-    const rawDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-    const days = Math.max(1, rawDays <= 0 ? 1 : rawDays);
-    const rentalId = 'rent_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
-
-    // If user is not yet logged in, auto-initialize an active farmer session so they never get thrown to a login wall
-    let currentUserProfile = user;
-    if (!currentUserProfile) {
-      const chosenName = renterInfo?.name?.trim() || "Farmer Renter";
-      const cleanEmail = renterInfo?.email?.trim() || `${chosenName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'farmer'}@farmshare.in`;
-      const guestProfile: AppUserProfile = {
-        uid: 'farmer_' + Date.now(),
-        displayName: chosenName,
-        email: cleanEmail,
-        phone: renterInfo?.phone || null,
-        photoURL: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(chosenName)}&backgroundColor=15803d`,
-        role: 'customer'
-      };
-      currentUserProfile = guestProfile;
-      setUser(guestProfile);
-      saveSession(guestProfile as any);
-      setAuthNotice(`Profile saved: ${chosenName}`);
+    if (!user) {
+      setSelectedEquipment(null);
+      setAuthMode('login');
+      setAuthNotice('Please sign in or create an account to request a rental.');
+      setShowAuthPage(true);
+      return;
     }
 
-    const newRental: Rental = {
-      id: rentalId,
-      equipment,
-      startDate,
-      endDate,
-      totalCost: equipment.price * days,
-      status: 'pending', // Goes to pending option until owner accepts it!
-      hasReviewed: false,
-      userId: currentUserProfile.uid,
-      userEmail: currentUserProfile.email || 'farmer@farmshare.in',
-      renterName: renterInfo?.name || currentUserProfile.displayName || 'Farmer Renter',
-      renterPhone: renterInfo?.phone || currentUserProfile.phone || '',
-      ownerId: equipment.ownerId || 'seed_robert',
-      ownerName: equipment.owner,
-      createdAt: new Date().toISOString()
-    };
-
-    setRentals(prev => [newRental, ...prev]);
-
     try {
-      await apiFetch('/api/app/rentals', {
+      const res = await apiFetch<{ data: Rental }>('/api/app/rentals', {
         method: 'POST',
         body: JSON.stringify({
-          ...newRental,
-          equipmentId: equipment.id.toString(),
-          equipmentName: equipment.name,
-          userEmail: currentUserProfile.email || 'farmer@farmshare.in',
-          userName: newRental.renterName,
-          renterPhone: newRental.renterPhone,
-          ownerId: newRental.ownerId,
-          ownerName: newRental.ownerName
+          equipmentId: equipment.id,
+          startDate,
+          endDate,
+          renterName: renterInfo?.name || user.displayName || undefined,
+          renterPhone: renterInfo?.phone || user.phone || ''
         })
       });
-    } catch (error) {
-      console.warn('Persisting rental to MongoDB note:', error);
+      setRentals(prev => [res.data, ...prev]);
+      setSelectedEquipment(null);
+      setRentalError('');
+      setBookedRentalNotice(res.data);
+    } catch (error: any) {
+      setRentalError(error?.message || 'Could not send your rental request. Please try again.');
     }
-
-    setSelectedEquipment(null);
-    setRentalError('');
-    setBookedRentalNotice(newRental);
   };
 
-  const handleAcceptRental = async (rentalId: string) => {
-    const acceptedAt = new Date().toISOString();
-    setRentals(prev => prev.map(r => 
-      r.id === rentalId ? { ...r, status: 'accepted' as const, acceptedAt } : r
-    ));
-    setAuthNotice("Rental booking accepted! Booking confirmed and official PDF receipt is ready.");
+  // Every status change is decided by the server; the UI only reflects the result.
+  const changeRentalStatus = async (rentalId: string, status: RentalStatus, okMessage: string) => {
     try {
-      await apiFetch(`/api/app/rentals/${encodeURIComponent(rentalId)}`, {
-        method: 'PATCH', body: JSON.stringify({ status: 'accepted', acceptedAt })
+      const res = await apiFetch<{ data: Rental }>(`/api/app/rentals/${encodeURIComponent(rentalId)}`, {
+        method: 'PATCH', body: JSON.stringify({ status })
       });
-    } catch (error) {
-      console.warn("Updating rental to accepted in Firestore note:", error);
+      setRentals(prev => prev.map(r => (r.id === rentalId ? res.data : r)));
+      setAuthNotice(okMessage);
+    } catch (error: any) {
+      setAuthNotice(error?.message || 'Could not update this rental.');
     }
   };
 
-  const handleDeclineRental = async (rentalId: string) => {
-    setRentals(prev => prev.map(r => 
-      r.id === rentalId ? { ...r, status: 'declined' as const } : r
-    ));
-    setAuthNotice("Rental request declined.");
-    try {
-      await apiFetch(`/api/app/rentals/${encodeURIComponent(rentalId)}`, {
-        method: 'PATCH', body: JSON.stringify({ status: 'declined' })
-      });
-    } catch (error) {
-      console.warn("Updating rental to declined in Firestore note:", error);
+  const openListModal = () => {
+    if (!user) {
+      setAuthMode('login');
+      setAuthNotice('Please sign in to list your equipment.');
+      setShowAuthPage(true);
+      return;
     }
+    setListModalOpen(true);
   };
+
+  const handleAcceptRental = (rentalId: string) => changeRentalStatus(rentalId, 'accepted', 'Rental accepted. The renter can now see your contact details.');
+  const handleDeclineRental = (rentalId: string) => changeRentalStatus(rentalId, 'declined', 'Rental request declined.');
+  const handleCancelRental = (rentalId: string) => changeRentalStatus(rentalId, 'cancelled', 'Rental request cancelled.');
 
   const handleDownloadReceipt = (rental: Rental) => {
     try {
@@ -453,65 +419,41 @@ export default function App() {
     }
   };
 
-  const markAsCompleted = async (rentalId: string) => {
-    setRentals(rentals.map(r => r.id === rentalId ? { ...r, status: 'completed' } : r));
-    try {
-      await apiFetch(`/api/app/rentals/${encodeURIComponent(rentalId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'completed' }) });
-    } catch (error) {
-      console.warn('Updating rental to completed note:', error);
-    }
-  };
+  const markAsCompleted = (rentalId: string) => changeRentalStatus(rentalId, 'completed', 'Rental marked as completed.');
 
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewModalRental || ratingValue === 0) return;
-
-    const reviewerName = user?.displayName || "Verified Farmer";
-    const reviewerId = user?.uid || 'farmer_reviewer';
-    const reviewId = 'rev_' + Date.now();
-    const newReview: Review = {
-      id: reviewId,
-      equipmentId: reviewModalRental.equipment.id,
-      rating: ratingValue,
-      text: reviewText || "Excellent equipment, handled field work smoothly.",
-      author: reviewerName,
-      date: new Date().toISOString().split('T')[0],
-      userId: reviewerId
-    };
-
-    setReviews(prev => [newReview, ...prev]);
-    setRentals(rentals.map(r => r.id === reviewModalRental.id ? { ...r, hasReviewed: true } : r));
-
     try {
-      await apiFetch('/api/app/reviews', { method: 'POST', body: JSON.stringify({ ...newReview, bookingId: reviewModalRental.id, createdAt: new Date().toISOString() }) });
-      await apiFetch(`/api/app/rentals/${encodeURIComponent(reviewModalRental.id)}`, { method: 'PATCH', body: JSON.stringify({ hasReviewed: true }) });
-    } catch (error) {
-      console.warn('Persisting review note:', error);
+      const res = await apiFetch<{ data: Review }>('/api/app/reviews', {
+        method: 'POST',
+        body: JSON.stringify({ bookingId: reviewModalRental.id, rating: ratingValue, text: reviewText.trim() })
+      });
+      setReviews(prev => [{ ...res.data, equipmentId: Number(res.data.equipmentId) }, ...prev]);
+      setRentals(prev => prev.map(r => (r.id === reviewModalRental.id ? { ...r, hasReviewed: true } : r)));
+      setReviewModalRental(null);
+      setRatingValue(0);
+      setReviewText('');
+    } catch (error: any) {
+      setAuthNotice(error?.message || 'Could not submit your review.');
     }
-
-    setReviewModalRental(null);
-    setRatingValue(0);
-    setReviewText("");
   };
 
   const toggleSaveEquipment = async (equipmentId: number) => {
+    if (!user) {
+      setAuthMode('login');
+      setAuthNotice('Sign in to save equipment.');
+      setShowAuthPage(true);
+      return;
+    }
     const isSaved = savedEquipmentIds.includes(equipmentId);
-    const userId = user?.uid || 'local_guest';
-
-    if (isSaved) {
-      setSavedEquipmentIds(prev => prev.filter(id => id !== equipmentId));
-      try {
-        await apiFetch(`/api/app/saved/${encodeURIComponent(userId)}/${equipmentId}`, { method: 'DELETE' });
-      } catch (e) {
-        console.warn('Removing saved item note:', e);
-      }
-    } else {
-      setSavedEquipmentIds(prev => [...prev, equipmentId]);
-      try {
-        await apiFetch(`/api/app/saved/${encodeURIComponent(userId)}/${equipmentId}`, { method: 'PUT' });
-      } catch (e) {
-        console.warn('Persisting saved item note:', e);
-      }
+    setSavedEquipmentIds(prev => (isSaved ? prev.filter(id => id !== equipmentId) : [...prev, equipmentId]));
+    try {
+      await apiFetch(`/api/app/saved/${equipmentId}`, { method: isSaved ? 'DELETE' : 'PUT' });
+    } catch (e: any) {
+      // roll back the optimistic change
+      setSavedEquipmentIds(prev => (isSaved ? [...prev, equipmentId] : prev.filter(id => id !== equipmentId)));
+      setAuthNotice(e?.message || 'Could not update saved items.');
     }
   };
 
@@ -537,34 +479,16 @@ export default function App() {
     setAuthNotice(`Profile updated successfully! Welcome, ${updatedProfile.displayName || updatedProfile.email}.`);
   };
 
+  // Clears this browser's FarmShare data and signs out. (No server-side data is deleted.)
   const handleClearDatabaseAndLogins = async () => {
-    try {
-      // Purge MongoDB application data through the authenticated admin endpoint.
-      await apiFetch('/api/system/clear-database', { method: 'POST' });
-
-      // Clear all stored local sessions, accounts, and auth tokens
-      clearAllWebsiteDataAndLogins();
-      try {
-        if (auth.currentUser) {
-          await firebaseSignOut(auth);
-        }
-      } catch {}
-
-      // 4. Reset component states
-      setUser(null);
-      setRentals([]);
-      setReviews([]);
-      setSavedEquipmentIds([]);
-      setIsProfileModalOpen(false);
-      setActiveTab('browse');
-      setAuthNotice('✨ Database wiped clean and all logins cleared! Fresh start ready.');
-    } catch (err: any) {
-      console.warn('Purge error:', err);
-      clearAllWebsiteDataAndLogins();
-      setUser(null);
-      setIsProfileModalOpen(false);
-      setAuthNotice('Local data and logins cleared.');
-    }
+    clearAllWebsiteDataAndLogins();
+    try { if (auth.currentUser) await firebaseSignOut(auth); } catch { /* ignore */ }
+    setUser(null);
+    setRentals([]);
+    setSavedEquipmentIds([]);
+    setIsProfileModalOpen(false);
+    setActiveTab('browse');
+    setAuthNotice('Signed out and local data cleared.');
   };
 
   const handleManualAuthSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -579,7 +503,7 @@ export default function App() {
     const fullName = ((formData.get('name') as string) || '').trim();
 
     if (!identifier) {
-      setAuthError('Please enter your email address or mobile number.');
+      setAuthError('Please enter your email address.');
       setIsSubmittingAuth(false);
       return;
     }
@@ -609,7 +533,7 @@ export default function App() {
           return;
         }
 
-        // Step 2: Request 6-digit confirmation code via Gmail SMTP
+        // Step 2: request a 6-digit code by email
         const res = await requestVerificationCode(identifier, undefined, 'reset');
         setPendingResetData({
           email: identifier,
@@ -618,7 +542,7 @@ export default function App() {
         setSignupStep('otp');
         setOtpInput('');
         setResendCooldown(60);
-        setAuthNotice(res.message || `A 6-digit password reset verification code was sent to your Gmail inbox (${identifier}). Please check your inbox and enter the code below.`);
+        setAuthNotice(res.message || `A 6-digit password reset verification code was sent to your inbox (${identifier}). Please check your inbox and enter the code below.`);
       } else if (authMode === 'signup') {
         // Step 1: Check if the user is already registered (forbid duplicate registration)
         const alreadyRegistered = await checkUserExists(identifier);
@@ -639,17 +563,14 @@ export default function App() {
         setSignupStep('otp');
         setOtpInput('');
         setResendCooldown(60);
-        setAuthNotice(res.message || `A 6-digit confirmation code was sent to your Gmail inbox (${identifier}). Please check your inbox and enter the code below.`);
+        setAuthNotice(res.message || `A 6-digit confirmation code was sent to your inbox (${identifier}). Please check your inbox and enter the code below.`);
       } else {
         // Direct sign-in flow: verifies credentials directly without email confirmation
         const userProfile = await loginManualUser(identifier, password);
         setUser(userProfile as any);
-        saveSession(userProfile as any);
         setShowAuthPage(false);
         setAuthNotice(`Signed in successfully as ${userProfile.displayName || userProfile.email}.`);
-        if (userProfile.role === 'owner' || userProfile.displayName?.toLowerCase().includes('robert')) {
-          setActiveTab('earnings');
-        }
+        if (userProfile.role === 'owner') setActiveTab('earnings');
       }
     } catch (err: any) {
       console.warn("Auth error:", err);
@@ -677,23 +598,22 @@ export default function App() {
     setAuthNotice('');
 
     try {
-      const isVerified = await verifyCode(pendingSignupData.email, cleanOtp);
-      if (!isVerified) {
-        setAuthError('Invalid or expired verification code. Please check your Gmail inbox or click Resend Code.');
+      const proof = await verifyCode(pendingSignupData.email, cleanOtp, 'signup');
+      if (!proof) {
+        setAuthError('Invalid or expired verification code. Please check your inbox or click Resend Code.');
         setIsVerifyingOtp(false);
         return;
       }
 
-      // Code verified! Finalize account registration in Firestore & Local storage
+      // Code verified. The single-use proof token lets the server create the account.
       const newUser = await registerManualUser(
         pendingSignupData.name,
         pendingSignupData.email,
         pendingSignupData.password,
-        pendingSignupData.role
+        proof
       );
 
       setUser(newUser as any);
-      saveSession(newUser as any);
       setShowAuthPage(false);
       setSignupStep('form');
       setPendingSignupData(null);
@@ -725,17 +645,16 @@ export default function App() {
     setAuthNotice('');
 
     try {
-      const isVerified = await verifyCode(pendingResetData.email, cleanOtp);
-      if (!isVerified) {
-        setAuthError('Invalid or expired verification code. Please check your Gmail inbox or click Resend Code.');
+      const proof = await verifyCode(pendingResetData.email, cleanOtp, 'reset');
+      if (!proof) {
+        setAuthError('Invalid or expired verification code. Please check your inbox or click Resend Code.');
         setIsVerifyingOtp(false);
         return;
       }
 
       // Code verified! Finalize password reset
-      const userProfile = await resetPasswordManualUser(pendingResetData.email, pendingResetData.newPassword);
+      const userProfile = await resetPasswordManualUser(pendingResetData.email, pendingResetData.newPassword, proof);
       setUser(userProfile as any);
-      saveSession(userProfile as any);
       setShowAuthPage(false);
       setAuthMode('login');
       setSignupStep('form');
@@ -761,7 +680,7 @@ export default function App() {
     try {
       const res = await requestVerificationCode(targetEmail, targetName, isReset ? 'reset' : 'signup');
       setResendCooldown(60);
-      setAuthNotice(res.message || `A new 6-digit verification code was dispatched to your Gmail inbox (${targetEmail}). Please check your inbox and spam folder.`);
+      setAuthNotice(res.message || `A new 6-digit verification code was dispatched to your inbox (${targetEmail}). Please check your inbox and spam folder.`);
     } catch (err: any) {
       setAuthError('Could not resend verification code. Please try again.');
     } finally {
@@ -828,11 +747,11 @@ export default function App() {
                 {authMode === 'reset'
                   ? (signupStep === 'otp'
                       ? `Enter the 6-digit confirmation code sent to ${pendingResetData?.email || 'your email'} to verify your identity and reset your password.`
-                      : 'Enter your account email and choose a new password. A 6-digit verification code will be sent to your Gmail.')
+                      : 'Enter your account email and choose a new password. A 6-digit verification code will be sent to your email.')
                   : authMode === 'signup' && signupStep === 'otp'
                     ? `Enter the 6-digit confirmation code sent to ${pendingSignupData?.email || 'your email'} to verify your identity and prevent fake accounts.`
                     : authMode === 'login'
-                      ? 'Enter your email or mobile number to sign in directly.'
+                      ? 'Enter your email and password to sign in.'
                       : 'Register once with email verification to access machinery, post listings, and manage rentals.'}
               </p>
             </div>
@@ -1087,7 +1006,7 @@ export default function App() {
                   
                   <div>
                     <label className="block text-xs font-bold text-stone-600 uppercase tracking-wider mb-1.5">
-                      {authMode === 'login' ? 'Email Address or Mobile Number' : 'Email Address (Verification Code will be sent)'}
+                      {authMode === 'login' ? 'Email Address' : 'Email Address (verification code will be sent)'}
                     </label>
                     <div className="relative">
                       <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
@@ -1101,7 +1020,7 @@ export default function App() {
                           setAuthError('');
                         }}
                         className="w-full pl-10 pr-4 py-2.5 border border-stone-200 bg-stone-50 rounded-xl text-stone-900 font-medium placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-green-500/20 focus:border-green-600 transition-all text-sm" 
-                        placeholder="farmer@example.com or 9876543210" 
+                        placeholder="farmer@example.com" 
                       />
                     </div>
                   </div>
@@ -1222,13 +1141,9 @@ export default function App() {
                       setIsSigningInWithGoogle(true);
                       try {
                         const result = await signInWithPopup(auth, googleProvider);
-                        const gUser = result.user;
-                        if (!gUser.email) throw new Error('Your Google account did not return an email address.');
-                        const googleProfile = await loginAsGoogleUser(
-                          gUser.email,
-                          gUser.displayName || gUser.email.split('@')[0],
-                          gUser.photoURL || undefined
-                        );
+                        const idToken = await result.user.getIdToken();
+                        const googleProfile = await loginWithGoogleIdToken(idToken);
+                        try { await firebaseSignOut(auth); } catch { /* we only needed the ID token */ }
                         setUser(googleProfile as any);
                         setShowAuthPage(false);
                       } catch (error: any) {
@@ -1347,7 +1262,7 @@ export default function App() {
               </button>
               <div className="w-px h-6 bg-stone-300"></div>
               <button 
-                onClick={() => setListModalOpen(true)}
+                onClick={openListModal}
                 className="text-stone-600 hover:text-stone-900 font-medium flex items-center gap-2 cursor-pointer"
               >
                 List Your Tool
@@ -1582,7 +1497,7 @@ export default function App() {
                     <button 
                       onClick={() => { 
                         setMobileMenuOpen(false);
-                        setListModalOpen(true);
+                        openListModal();
                       }}
                       className="w-full text-left font-medium px-3 py-2.5 rounded-xl text-stone-700 hover:bg-stone-100 flex items-center gap-3 transition-colors"
                     >
@@ -1629,7 +1544,7 @@ export default function App() {
                       <Search className="text-stone-400 mr-2" size={20} />
                       <input 
                         type="text" 
-                        placeholder="Search tractors, harvesters..." 
+                        placeholder="Search equipment..." 
                         className="w-full bg-transparent border-none outline-none text-stone-800 placeholder:text-stone-400"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
@@ -1859,7 +1774,7 @@ export default function App() {
                                   Waiting for {rental.equipment.owner} to accept
                                 </span>
                                 {/* Owner action buttons if current user owns or is testing */}
-                                {(user?.role === 'owner' || user?.role === 'admin' || rental.ownerId === user?.uid || user?.displayName?.toLowerCase() === rental.equipment.owner.toLowerCase()) && (
+                                {(user?.role === 'admin' || rental.ownerId === user?.uid) ? (
                                   <div className="flex items-center gap-1.5 mt-1">
                                     <button
                                       type="button"
@@ -1877,7 +1792,15 @@ export default function App() {
                                       Decline
                                     </button>
                                   </div>
-                                )}
+                                ) : rental.userId === user?.uid ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCancelRental(rental.id)}
+                                    className="text-xs font-semibold text-stone-600 hover:text-red-700 underline mt-1 cursor-pointer"
+                                  >
+                                    Cancel request
+                                  </button>
+                                ) : null}
                               </div>
                             )}
 
@@ -1896,13 +1819,15 @@ export default function App() {
                                   <Download size={13} className="text-emerald-700" />
                                   <span>Download PDF Receipt</span>
                                 </button>
-                                <button 
-                                  type="button"
-                                  onClick={() => markAsCompleted(rental.id)} 
-                                  className="text-xs font-medium text-stone-500 hover:text-stone-800 underline cursor-pointer"
-                                >
-                                  Mark as Completed
-                                </button>
+                                {(user?.role === 'admin' || rental.ownerId === user?.uid) && (
+                                  <button 
+                                    type="button"
+                                    onClick={() => markAsCompleted(rental.id)} 
+                                    className="text-xs font-medium text-stone-500 hover:text-stone-800 underline cursor-pointer"
+                                  >
+                                    Mark as Completed
+                                  </button>
+                                )}
                               </div>
                             )}
 
@@ -2114,7 +2039,7 @@ export default function App() {
                   exchangeRate={EXCHANGE_RATE}
                   equipmentList={equipmentList}
                   rentals={rentals}
-                  onOpenListModal={() => setListModalOpen(true)}
+                  onOpenListModal={openListModal}
                   onNavigateToBrowse={() => setActiveTab('browse')}
                   onAcceptRental={handleAcceptRental}
                   onDeclineRental={handleDeclineRental}
@@ -2203,7 +2128,7 @@ export default function App() {
                   <div className="p-8 bg-stone-50/50 flex-1">
                     <h3 className="text-xl font-bold text-stone-900 mb-6 flex items-center gap-2">
                       Reviews
-                      <span className="bg-stone-200 text-stone-700 text-xs py-0.5 px-2 rounded-full">{eqReviews.length > 0 ? eqReviews.length : 12}</span>
+                      <span className="bg-stone-200 text-stone-700 text-xs py-0.5 px-2 rounded-full">{eqReviews.length}</span>
                     </h3>
                     {eqReviews.length > 0 ? (
                       <div className="space-y-6">
@@ -2233,13 +2158,13 @@ export default function App() {
                 
                 <div className="w-full md:w-1/2 p-8 flex flex-col">
                   <div className="mb-4">
-                    <h2 className="text-2xl font-bold text-stone-900 mb-2 leading-tight">{selectedEquipment.name}</h2>
+                    <h2 className="text-2xl font-bold text-stone-900 mb-2 leading-tight pr-10">{selectedEquipment.name}</h2>
                     <div className="flex flex-wrap items-center gap-4 text-sm text-stone-600">
                       <div className="flex items-center gap-1 text-green-700 font-semibold">
                         <MapPin size={16} className="text-green-600 shrink-0"/> {selectedEquipment.location}
                       </div>
                       <div className="flex items-center gap-1">
-                        <Star size={16} className="text-amber-500 fill-amber-500"/> {displayRating} ({eqReviews.length > 0 ? eqReviews.length : 12} reviews)
+                        <Star size={16} className="text-amber-500 fill-amber-500"/> {displayRating} ({eqReviews.length} {eqReviews.length === 1 ? 'review' : 'reviews'})
                       </div>
                     </div>
                   </div>
@@ -2259,7 +2184,7 @@ export default function App() {
                           Equipment &amp; Farm Address
                         </span>
                         <p className="text-stone-900 font-bold text-sm leading-snug">
-                          {selectedEquipment.address || selectedEquipment.location || "Springfield Farm, GT Road"}
+                          {selectedEquipment.address || selectedEquipment.location}
                         </p>
                         <p className="text-stone-500 text-xs mt-0.5 flex items-center gap-1">
                           <span>Area: {selectedEquipment.location}</span>
@@ -2285,39 +2210,41 @@ export default function App() {
                             className="font-bold text-stone-900 hover:text-green-700 transition-colors text-left flex items-center gap-1 text-base cursor-pointer"
                           >
                             <span>{selectedEquipment.owner}</span>
-                            <ShieldCheck size={16} className="text-green-600" />
                           </button>
                         </div>
                       </div>
-                      <span className="text-xs font-bold text-green-800 bg-green-100 px-2.5 py-1 rounded-full border border-green-200">
-                        Verified Seller
-                      </span>
                     </div>
 
-                    {/* Direct Contact Buttons (Phone Call & WhatsApp) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
-                      <a
-                        href={`tel:${(selectedEquipment.ownerPhone || "+919825144102").replace(/\s+/g, '')}`}
-                        className="bg-green-700 hover:bg-green-800 text-white py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs active:scale-[0.98]"
-                      >
-                        <Phone size={15} />
-                        <span>Call Owner: {selectedEquipment.ownerPhone || "+91 98251 44102"}</span>
-                      </a>
-                      <a
-                        href={`https://wa.me/${(selectedEquipment.ownerPhone || "919825144102").replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${selectedEquipment.owner}, I found your ${selectedEquipment.name} on FarmShare and I would like to rent it.`)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs active:scale-[0.98]"
-                      >
-                        <MessageSquare size={15} />
-                        <span>Chat on WhatsApp</span>
-                      </a>
-                    </div>
+                    {/* Direct contact: only shown to signed-in users, only when the owner provided a number */}
+                    {selectedEquipment.ownerPhone ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
+                        <a
+                          href={`tel:${selectedEquipment.ownerPhone.replace(/[^0-9+]/g, '')}`}
+                          className="bg-green-700 hover:bg-green-800 text-white py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs active:scale-[0.98]"
+                        >
+                          <Phone size={15} />
+                          <span>Call Owner: {selectedEquipment.ownerPhone}</span>
+                        </a>
+                        <a
+                          href={`https://wa.me/${selectedEquipment.ownerPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${selectedEquipment.owner}, I found your ${selectedEquipment.name} on FarmShare and I would like to rent it.`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs active:scale-[0.98]"
+                        >
+                          <MessageSquare size={15} />
+                          <span>Chat on WhatsApp</span>
+                        </a>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-stone-500 bg-stone-50 border border-stone-200 rounded-xl p-3 mb-3">
+                        {isSignedIn ? 'The owner has not added a phone number. Send a rental request and they will contact you.' : 'Sign in to see the owner\'s contact details.'}
+                      </p>
+                    )}
 
                     <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-stone-200">
                       <div>
                         <span className="text-stone-500 text-xs block">Daily Rental Rate</span>
-                        <span className="text-green-700 text-xs font-semibold">Includes damage guarantee</span>
+                        <span className="text-stone-500 text-xs">Price per rental day</span>
                       </div>
                       <div className="text-right">
                         <span className="font-black text-2xl text-stone-900">{formatCurrency(selectedEquipment.price)}</span>
@@ -2339,7 +2266,7 @@ export default function App() {
                       return;
                     }
 
-                    const renterName = (formData.get('renterName') as string) || renterNameInput || user?.displayName || "Farmer Guest";
+                    const renterName = (formData.get('renterName') as string) || renterNameInput || user?.displayName || "Farmer";
                     const renterPhone = (formData.get('renterPhone') as string) || renterPhoneInput || "";
 
                     handleRent(selectedEquipment, start, end, {
@@ -2358,9 +2285,7 @@ export default function App() {
                         </span>
                       </div>
                       <CalendarPicker 
-                        bookedRanges={rentals
-                          .filter(r => r.equipment.id === selectedEquipment.id && r.status === 'active')
-                          .map(r => ({ start: r.startDate, end: r.endDate }))} 
+                        bookedRanges={bookedRanges} 
                         onDatesChange={(start, end, days) => {
                           setModalSelectedDates({ start, end, days });
                         }}
@@ -2393,7 +2318,7 @@ export default function App() {
                             </div>
                             <div>
                               <p className="font-bold text-stone-900">{user.displayName || "Farmer"}</p>
-                              <p className="text-stone-500 text-[11px]">{user.email || "farmer@farmshare.local"}</p>
+                              <p className="text-stone-500 text-[11px]">{user.email}</p>
                             </div>
                           </div>
                           <span className="text-[11px] text-green-700 font-semibold bg-green-50 px-2 py-1 rounded-md">
@@ -2682,7 +2607,7 @@ export default function App() {
 
                 <div className="border-t border-stone-200 pt-2 flex items-center justify-between text-xs text-stone-600">
                   <span>Equipment Owner:</span>
-                  <span className="font-medium text-stone-900">{bookedRentalNotice.equipment.owner} • Verified</span>
+                  <span className="font-medium text-stone-900">{bookedRentalNotice.equipment.owner}</span>
                 </div>
               </div>
 
@@ -2742,39 +2667,26 @@ export default function App() {
                 const rawPrice = Number(formData.get('price'));
                 // Normalize internal storage to INR
                 const normalizedPrice = currency === 'USD' ? Math.round(rawPrice * EXCHANGE_RATE) : rawPrice;
-                const newId = Date.now();
-                const name = formData.get('name') as string;
-                const category = formData.get('category') as string;
-                const location = (formData.get('location') as string) || 'Local Area';
-                const address = (formData.get('address') as string) || location;
-                const ownerPhone = (formData.get('ownerPhone') as string) || user?.phone || '+91 98251 44102';
-                const description = formData.get('description') as string;
+                const name = String(formData.get('name') || '');
+                const category = String(formData.get('category') || '');
+                const location = String(formData.get('location') || '') || 'Local Area';
+                const address = String(formData.get('address') || '') || location;
+                const ownerPhone = String(formData.get('ownerPhone') || '') || user?.phone || '';
+                const description = String(formData.get('description') || '');
 
-                const newEq: Equipment = {
-                  id: newId,
-                  name,
-                  category,
-                  price: normalizedPrice,
-                  location,
-                  address,
-                  owner: user?.displayName || (isSignedIn ? "You" : "Local Farmer"),
-                  ownerId: user?.uid || 'farmer',
-                  ownerPhone,
-                  ownerEmail: user?.email || '',
-                  rating: 5.0, // Default for new items
-                  image: resolveEquipmentImage(null, category),
-                  description
-                };
-                setEquipmentList(prev => [newEq, ...prev]);
                 try {
-                  await apiFetch('/api/app/equipment', { method: 'POST', body: JSON.stringify(newEq) });
-                } catch (e) {
-                  console.warn('Listing equipment save error:', e);
+                  const res = await apiFetch<{ data: Equipment }>('/api/app/equipment', {
+                    method: 'POST',
+                    body: JSON.stringify({ name, category, price: normalizedPrice, location, address, ownerPhone, description, image: resolveEquipmentImage(null, category) })
+                  });
+                  setEquipmentList(prev => [{ ...res.data, image: resolveEquipmentImage(res.data.image, res.data.category) }, ...prev]);
+                  setListModalOpen(false);
+                  setActiveTab('browse');
+                  setSelectedCategory('All');
+                  setAuthNotice(`Your machinery "${name}" has been listed.`);
+                } catch (err: any) {
+                  setAuthNotice(err?.message || 'Could not list your equipment.');
                 }
-                setListModalOpen(false);
-                setActiveTab('browse');
-                setSelectedCategory('All');
-                setAuthNotice(`Your machinery "${name}" has been listed with address & contact details!`);
               }}>
                 <div className="space-y-4 mb-6">
                   <div>
@@ -2872,9 +2784,8 @@ export default function App() {
               
               <h2 className="text-2xl font-bold text-stone-900 flex items-center justify-center gap-2 mb-1">
                 {selectedOwner}
-                <ShieldCheck size={20} className="text-green-600" />
               </h2>
-              <p className="text-stone-500 text-sm mb-6">Verified Equipment Owner</p>
+              <p className="text-stone-500 text-sm mb-6">Equipment Owner</p>
               
               <div className="grid grid-cols-2 gap-4 border-t border-stone-200 pt-6">
                 <div className="bg-stone-50 rounded-xl p-4">
@@ -2926,7 +2837,7 @@ export default function App() {
           <div className={`p-1 rounded-xl transition-colors ${activeTab === 'browse' ? 'bg-green-100 text-green-800' : ''}`}>
             <Tractor size={20} />
           </div>
-          <span className="text-[10px] mt-0.5 tracking-tight">Browse Eq</span>
+          <span className="text-[10px] mt-0.5 tracking-tight">Browse</span>
         </button>
 
         <button

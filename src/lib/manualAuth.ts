@@ -7,7 +7,6 @@ export interface ManualUserProfile {
   phone?: string;
   address?: string;
   photoURL?: string;
-  isDemo?: boolean;
   role?: 'customer' | 'owner' | 'admin';
   createdAt: string;
 }
@@ -15,16 +14,13 @@ export interface ManualUserProfile {
 const SESSION_KEY = 'farmshare_authenticated_user';
 const TOKEN_KEY = 'farmshare_access_token';
 
-export function normalizeIdentifier(input: string): { normalizedEmail: string; isPhone: boolean; phone?: string; displayNameSuggestion: string } {
-  const raw = input.trim();
-  const digitsOnly = raw.replace(/\D/g, '');
-  const isPhone = digitsOnly.length >= 7 && digitsOnly.length <= 15 && !raw.includes('@');
-  if (isPhone) return { normalizedEmail: `${digitsOnly}@phone.farmshare.in`, isPhone: true, phone: raw, displayNameSuggestion: `Farmer (+${digitsOnly})` };
-  if (!raw.includes('@')) {
-    const handle = raw.toLowerCase().replace(/[^a-z0-9_.-]/g, '');
-    return { normalizedEmail: `${handle || 'farmer'}@farmer.farmshare.in`, isPhone: false, displayNameSuggestion: raw };
-  }
-  return { normalizedEmail: raw.toLowerCase(), isPhone: false, displayNameSuggestion: raw.split('@')[0] };
+const EMAIL_RE = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']{2,}$/;
+
+/** Accounts are email based (the verification code is e-mailed). */
+export function normalizeIdentifier(input: string): { normalizedEmail: string; displayNameSuggestion: string } {
+  const raw = (input || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(raw) || raw.length > 254) throw new Error('Please enter a valid email address.');
+  return { normalizedEmail: raw, displayNameSuggestion: raw.split('@')[0] };
 }
 
 export interface PasswordValidationResult {
@@ -43,86 +39,106 @@ export function validateStrongPassword(password: string): PasswordValidationResu
   return { isValid: errors.length === 0, hasUpper, hasLower, hasNumber, hasSpecial, hasMinLength, score: [hasUpper, hasLower, hasNumber, hasSpecial, hasMinLength].filter(Boolean).length, errors };
 }
 
+// ---- Session storage -------------------------------------------------------
+// The profile is only a UI cache. The server re-checks the signed token on every request.
 export function getSavedSession(): ManualUserProfile | null {
-  try { const raw = localStorage.getItem(SESSION_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+  try {
+    if (!localStorage.getItem(TOKEN_KEY)) return null; // a profile without a token is not a session
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
 }
 export function saveSession(user: ManualUserProfile, token?: string): void {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  if (token) localStorage.setItem(TOKEN_KEY, token);
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+  } catch { /* storage unavailable (private mode) */ }
 }
-export function clearSession(): void { localStorage.removeItem(SESSION_KEY); localStorage.removeItem(TOKEN_KEY); }
+export function clearSession(): void {
+  try { localStorage.removeItem(SESSION_KEY); localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+}
 
-export async function checkUserExists(emailOrPhone: string): Promise<boolean> {
-  const { normalizedEmail } = normalizeIdentifier(emailOrPhone);
+// ---- API -------------------------------------------------------------------
+export async function checkUserExists(email: string): Promise<boolean> {
+  const { normalizedEmail } = normalizeIdentifier(email);
   const data = await apiFetch<{ exists: boolean }>(`/api/auth/check-user?email=${encodeURIComponent(normalizedEmail)}`);
   return !!data.exists;
 }
 
 export async function requestVerificationCode(email: string, name?: string, purpose: 'signup' | 'reset' = 'signup') {
   const { normalizedEmail } = normalizeIdentifier(email);
-  return apiFetch<{ success: boolean; message: string; emailDispatched?: boolean; smtpConfigured?: boolean }>('/api/auth/send-verification-code', {
+  return apiFetch<{ success: boolean; message: string }>('/api/auth/send-verification-code', {
     method: 'POST', body: JSON.stringify({ email: normalizedEmail, name, purpose })
   });
 }
 
-export async function verifyCode(email: string, enteredCode: string): Promise<boolean> {
+/** Returns a single-use proof token when the code is correct, otherwise null. */
+export async function verifyCode(email: string, enteredCode: string, purpose: 'signup' | 'reset'): Promise<string | null> {
   const { normalizedEmail } = normalizeIdentifier(email);
-  const data = await apiFetch<{ verified: boolean }>('/api/auth/verify-code', { method: 'POST', body: JSON.stringify({ email: normalizedEmail, code: enteredCode }) });
-  return !!data.verified;
+  const data = await apiFetch<{ verified: boolean; verificationToken?: string }>('/api/auth/verify-code', {
+    method: 'POST', body: JSON.stringify({ email: normalizedEmail, code: enteredCode, purpose })
+  });
+  return data.verified && data.verificationToken ? data.verificationToken : null;
 }
 
-export async function registerManualUser(name: string, emailOrPhone: string, password: string, role?: 'customer' | 'owner' | 'admin'): Promise<ManualUserProfile> {
+export async function registerManualUser(name: string, email: string, password: string, verificationToken: string): Promise<ManualUserProfile> {
   const validation = validateStrongPassword(password);
   if (!validation.isValid) throw new Error(`Password does not meet required criteria: ${validation.errors.join(', ')}`);
-  const { normalizedEmail, phone, displayNameSuggestion } = normalizeIdentifier(emailOrPhone);
+  const { normalizedEmail, displayNameSuggestion } = normalizeIdentifier(email);
   const data = await apiFetch<{ user: ManualUserProfile; token: string }>('/api/auth/register', {
-    method: 'POST', body: JSON.stringify({ name: name.trim() || displayNameSuggestion, email: normalizedEmail, phone, password, role })
+    method: 'POST', body: JSON.stringify({ name: name.trim() || displayNameSuggestion, email: normalizedEmail, password, verificationToken })
   });
   saveSession(data.user, data.token);
   return data.user;
 }
 
-export async function loginManualUser(emailOrPhone: string, password: string): Promise<ManualUserProfile> {
-  const { normalizedEmail, phone } = normalizeIdentifier(emailOrPhone);
+export async function loginManualUser(email: string, password: string): Promise<ManualUserProfile> {
+  const { normalizedEmail } = normalizeIdentifier(email);
   const data = await apiFetch<{ user: ManualUserProfile; token: string }>('/api/auth/login', {
-    method: 'POST', body: JSON.stringify({ email: normalizedEmail, phone, password })
+    method: 'POST', body: JSON.stringify({ email: normalizedEmail, password })
   });
   saveSession(data.user, data.token);
   return data.user;
 }
 
-export async function resetPasswordManualUser(emailOrPhone: string, newPassword: string): Promise<ManualUserProfile> {
+export async function resetPasswordManualUser(email: string, newPassword: string, verificationToken: string): Promise<ManualUserProfile> {
   const validation = validateStrongPassword(newPassword);
   if (!validation.isValid) throw new Error(`Password does not meet required criteria: ${validation.errors.join(', ')}`);
-  const { normalizedEmail } = normalizeIdentifier(emailOrPhone);
+  const { normalizedEmail } = normalizeIdentifier(email);
   const data = await apiFetch<{ user: ManualUserProfile; token: string }>('/api/auth/reset-password', {
-    method: 'POST', body: JSON.stringify({ email: normalizedEmail, newPassword })
+    method: 'POST', body: JSON.stringify({ email: normalizedEmail, newPassword, verificationToken })
   });
   saveSession(data.user, data.token);
   return data.user;
 }
 
-export async function updateManualUserProfile(uid: string, updates: { displayName: string; email: string; phone?: string; address?: string }): Promise<ManualUserProfile> {
+export async function updateManualUserProfile(_uid: string, updates: { displayName: string; phone?: string; address?: string }): Promise<ManualUserProfile> {
   const data = await apiFetch<{ user: ManualUserProfile }>('/api/auth/profile', { method: 'PATCH', body: JSON.stringify(updates) });
   saveSession(data.user);
   return data.user;
 }
 
-export async function updateUserPassword(_emailOrUid: string, newPassword: string): Promise<void> {
+export async function updateUserPassword(currentPassword: string, newPassword: string): Promise<void> {
   const validation = validateStrongPassword(newPassword);
   if (!validation.isValid) throw new Error(`Password does not meet required criteria: ${validation.errors.join(', ')}`);
-  await apiFetch('/api/auth/password', { method: 'PATCH', body: JSON.stringify({ newPassword }) });
+  const data = await apiFetch<{ success: boolean; token: string }>('/api/auth/password', {
+    method: 'PATCH', body: JSON.stringify({ currentPassword, newPassword })
+  });
+  // The server revokes every older token on a password change and hands back a fresh one.
+  const user = getSavedSession();
+  if (user && data.token) saveSession(user, data.token);
 }
 
 export function clearAllWebsiteDataAndLogins(): void {
   try {
     Object.keys(localStorage).filter(k => k.startsWith('farmshare_') || k.startsWith('firebase:')).forEach(k => localStorage.removeItem(k));
-  } catch {}
+  } catch { /* ignore */ }
 }
 
-export async function loginAsGoogleUser(email: string, displayName?: string, photoURL?: string, role?: 'customer' | 'owner' | 'admin'): Promise<ManualUserProfile> {
-  const data = await apiFetch<{ user: ManualUserProfile; token: string }>('/api/auth/google-profile', {
-    method: 'POST', body: JSON.stringify({ email, displayName, photoURL, role })
+/** Exchanges a Firebase (Google) ID token for a FarmShare session. The server verifies the token. */
+export async function loginWithGoogleIdToken(idToken: string): Promise<ManualUserProfile> {
+  const data = await apiFetch<{ user: ManualUserProfile; token: string }>('/api/auth/google', {
+    method: 'POST', body: JSON.stringify({ idToken })
   });
   saveSession(data.user, data.token);
   return data.user;

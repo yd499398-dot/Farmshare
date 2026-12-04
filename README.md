@@ -1,31 +1,29 @@
 # FarmShare
 
-FarmShare is a Vite + React farmer marketplace with an Express API, MongoDB Atlas persistence, JWT authentication, and Gmail SMTP email verification.
+Farmer-to-farmer equipment rental marketplace: Vite + React (Vercel) · Express API (Render) · MongoDB Atlas · email codes via Brevo · Google sign-in via Firebase.
 
-## Architecture
+## Run locally
+1. `cp .env.example .env` and fill in `MONGODB_URI`, `JWT_SECRET` (32+ chars), `BREVO_API_KEY`, `EMAIL_FROM`.
+2. `npm install`
+3. `npm run dev` (API on :10000) and, in another terminal, `VITE_API_URL=http://localhost:10000 npx vite`.
+4. `npm run typecheck` / `npm run build:client` / `npm run build:server`
 
-- Frontend: Vite + React → Vercel
-- Backend: Express + Node → Render
-- Database: MongoDB Atlas
-- Email: Gmail SMTP using a Google App Password stored only as a server environment variable
-- Authentication: JWT for the FarmShare API; Firebase remains only for the optional Google sign-in popup
+## Deploy
+- **Render (API):** `render.yaml` is included. Set `MONGODB_URI`, `CORS_ORIGINS` (your exact Vercel URL), `BREVO_API_KEY`, `EMAIL_FROM`, `ADMIN_EMAILS`. `JWT_SECRET` is auto-generated.
+- **Vercel (site):** set `VITE_API_URL` to the Render URL. `vercel.json` adds the security headers (CSP, HSTS, anti-clickjacking). If you use a custom API domain, add it to `connect-src` in `vercel.json`.
 
-## Local development
+## Security design
+- No secrets in code; the API refuses to start without a strong `JWT_SECRET`.
+- Email codes are hashed, expire in 10 min, allow 5 attempts, and produce a **single-use proof token** that registration and password reset require.
+- Google sign-in: the server verifies the Firebase ID token (signature, audience, issuer, verified email).
+- Every write is checked against the signed-in user (ownership) with strict field whitelists; prices/dates are computed and validated on the server.
+- Rate limits (global, login, code-sending, code-checking, writes), 15-minute account lockout, tokens revoked on password change/reset.
+- CORS allow-list, no cookies (no CSRF), 20 KB body limit, `$`-operator payloads rejected, no PII in logs.
+- Owner phone/address are shown only to signed-in users; e-mail addresses are never exposed.
 
-1. Copy `.env.example` to `.env`.
-2. Put your MongoDB connection string, JWT secret and Gmail SMTP values in `.env`.
-3. Run `npm install`.
-4. Run `npm run dev`.
-5. For a separate Vite frontend against a deployed API, set `VITE_API_URL`.
-
-## Production
-
-Deploy the backend as a Render Web Service using `npm install && npm run build:server` and `npm start`.
-Deploy the Vite frontend to Vercel using `npm run build:client`, output directory `dist`.
-Set `VITE_API_URL` in Vercel to the Render API URL.
-
-Never commit `.env`, Gmail App Passwords, MongoDB credentials or JWT secrets.
-
-## Security note
-
-The previous project contained a Gmail App Password in server code/environment. That credential must be revoked in Google before using this repository. Put the replacement App Password only in Render's environment variables; never commit it to GitHub or put it in Vercel frontend variables.
+## Checklist for you (cannot be done in code)
+1. **Rotate** every secret that was ever committed or shared: MongoDB user password, Brevo key, Gmail app password, JWT secret. Check git history (`git log -p -S"mongodb+srv"`, or run `gitleaks`).
+2. MongoDB Atlas: least-privilege DB user, enable backups, restrict Network Access if your plan allows.
+3. Google Cloud Console → Credentials: restrict the Firebase web API key to your site's domains; Firebase → Authentication → Authorized domains: list only your domains.
+4. Turn on 2FA for GitHub, Render, Vercel, Atlas, Google and Brevo accounts.
+5. Run `npm audit --omit=dev` regularly and keep dependencies updated.

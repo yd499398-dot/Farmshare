@@ -3,25 +3,25 @@ services:
     name: farmshare-api
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build:server
+    buildCommand: npm install --include=dev && npm run build:server
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
         value: 20
-      - key: MONGODB_URI
-        sync: false
+      - key: NODE_ENV
+        value: production
       - key: MONGODB_DB_NAME
         value: farmshare
-      - key: JWT_SECRET
+      - key: FIREBASE_PROJECT_ID
+        value: project-ea3ce
+      - key: MONGODB_URI
         sync: false
+      - key: JWT_SECRET
+        generateValue: true   # Render creates a long random secret for you
       - key: CORS_ORIGINS
         sync: false
       - key: BREVO_API_KEY
-        sync: false
-      - key: GMAIL_USER
-        sync: false
-      - key: GMAIL_APP_PASS
         sync: false
       - key: EMAIL_FROM
         sync: false

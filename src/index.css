@@ -5,3 +5,115 @@
 html, body, #root {
   min-height: 100vh;
 }
+
+/* =====================================================================
+   FarmShare "glass" theme
+   A soft green/amber gradient sits behind everything; surfaces on top of it
+   are frosted (translucent + blur + light border + soft highlight).
+   ===================================================================== */
+:root {
+  --glass-bg: rgba(255, 255, 255, 0.58);
+  --glass-bg-strong: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.7);
+  --glass-shadow: 0 8px 32px rgba(21, 83, 45, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --glass-blur: blur(18px) saturate(170%);
+}
+
+body {
+  background: #ecf6ee;
+  color: #1c1917;
+}
+
+/* animated colour field that the glass blurs against */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(40rem 32rem at 8% 6%, rgba(74, 222, 128, 0.40), transparent 60%),
+    radial-gradient(36rem 30rem at 92% 12%, rgba(251, 191, 36, 0.28), transparent 62%),
+    radial-gradient(44rem 34rem at 78% 92%, rgba(45, 212, 191, 0.30), transparent 60%),
+    radial-gradient(34rem 28rem at 12% 88%, rgba(134, 239, 172, 0.34), transparent 62%),
+    linear-gradient(180deg, #f1f9f3 0%, #e6f3ea 100%);
+}
+
+/* page wrappers must not paint over the gradient */
+.min-h-screen.bg-stone-50 { background: transparent; }
+
+/* ---- Header ---- */
+header.sticky {
+  background: rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: 0 4px 24px rgba(21, 83, 45, 0.08);
+}
+
+/* ---- Cards & panels ---- */
+.bg-white.rounded-2xl,
+.bg-white.rounded-3xl:not(.shadow-2xl),
+.bg-stone-50.rounded-2xl,
+.bg-white.rounded-xl.border {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+.bg-white.rounded-2xl:hover { background: rgba(255, 255, 255, 0.72); }
+
+/* ---- Modals ---- */
+.fixed.inset-0 > .absolute.inset-0 {
+  background: rgba(6, 40, 22, 0.38);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.fixed .bg-white.rounded-3xl.shadow-2xl {
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 24px 80px rgba(6, 40, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* ---- Hero banner ---- */
+.bg-green-900.rounded-3xl {
+  background:
+    radial-gradient(30rem 20rem at 85% 0%, rgba(74, 222, 128, 0.35), transparent 60%),
+    linear-gradient(135deg, rgba(20, 83, 45, 0.96), rgba(5, 46, 22, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 20px 60px rgba(6, 40, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* ---- Inputs, chips, selects ---- */
+input.bg-white, input.bg-stone-50, select.bg-white, textarea.bg-white, textarea.bg-stone-50 {
+  background: rgba(255, 255, 255, 0.6);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 1px 2px rgba(21, 83, 45, 0.06);
+}
+input:focus, select:focus, textarea:focus { background: rgba(255, 255, 255, 0.92); }
+
+button.bg-white.rounded-full, .bg-white.rounded-full.border {
+  background: rgba(255, 255, 255, 0.62);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border-color: var(--glass-border);
+}
+
+/* ---- Auth page: frosted form panel ---- */
+.relative.min-h-screen.bg-white.shadow-2xl {
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+}
+
+/* Browsers without backdrop-filter: fall back to near-solid surfaces */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  header.sticky, .bg-white.rounded-2xl, .bg-white.rounded-3xl { background: rgba(255, 255, 255, 0.95); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  header.sticky, .bg-white.rounded-2xl, .bg-white.rounded-3xl { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

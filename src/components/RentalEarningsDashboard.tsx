@@ -55,6 +55,7 @@ interface Rental {
   userEmail?: string;
   renterName?: string;
   renterPhone?: string;
+  ownerId?: string;
   createdAt?: string;
 }
 
@@ -102,22 +103,8 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
   const [chartMetric, setChartMetric] = useState<'revenue' | 'volume'>('revenue');
   const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
 
-  // Identify equipment owned by current user
-  const ownedEquipment = useMemo(() => {
-    const list = equipmentList.filter(eq => 
-      eq.ownerId === user.uid || 
-      (user.displayName && eq.owner.toLowerCase().includes(user.displayName.toLowerCase())) ||
-      eq.owner === "You"
-    );
-
-    // If user has not listed any equipment yet, provide default owned equipment for this owner session
-    // so they can see their projected & active machinery dashboard
-    if (list.length === 0) {
-      // Pick first two equipment as sample assets for this owner to explore immediately
-      return equipmentList.slice(0, 2);
-    }
-    return list;
-  }, [equipmentList, user]);
+  // Equipment owned by the signed-in user (real listings only)
+  const ownedEquipment = useMemo(() => equipmentList.filter(eq => eq.ownerId === user.uid), [equipmentList, user]);
 
   const ownedEquipmentIds = useMemo(() => ownedEquipment.map(e => e.id), [ownedEquipment]);
 
@@ -125,12 +112,7 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
   const pendingRequests = useMemo(() => {
     return rentals.filter(r => 
       r.status === 'pending' && 
-      (ownedEquipmentIds.includes(r.equipment?.id) || 
-       r.equipment?.ownerId === user.uid ||
-       (user.displayName && r.equipment?.owner?.toLowerCase().includes(user.displayName.toLowerCase())) ||
-       user.displayName?.toLowerCase().includes('robert') ||
-       user.displayName?.toLowerCase().includes('yash')
-      )
+      (r.ownerId === user.uid || r.equipment?.ownerId === user.uid || ownedEquipmentIds.includes(r.equipment?.id))
     );
   }, [rentals, ownedEquipmentIds, user]);
 
@@ -138,65 +120,37 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
   const acceptedRequests = useMemo(() => {
     return rentals.filter(r => 
       (r.status === 'accepted' || r.status === 'active') && 
-      (ownedEquipmentIds.includes(r.equipment?.id) || 
-       r.equipment?.ownerId === user.uid ||
-       (user.displayName && r.equipment?.owner?.toLowerCase().includes(user.displayName.toLowerCase())) ||
-       user.displayName?.toLowerCase().includes('robert') ||
-       user.displayName?.toLowerCase().includes('yash')
-      )
+      (r.ownerId === user.uid || r.equipment?.ownerId === user.uid || ownedEquipmentIds.includes(r.equipment?.id))
     );
   }, [rentals, ownedEquipmentIds, user]);
 
-  // Generate monthly earnings data for the chart
+  // Earnings from the owner's real, completed rentals (no placeholder numbers)
+  const completedOwned = useMemo(
+    () => rentals.filter(r => r.status === 'completed' && (r.ownerId === user.uid || r.equipment?.ownerId === user.uid)),
+    [rentals, user]
+  );
+
   const monthlyData = useMemo(() => {
-    const months12 = [
-      { key: '2025-10', name: 'Oct 25', baseINR: 28000, rentals: 4, days: 12 },
-      { key: '2025-11', name: 'Nov 25', baseINR: 34500, rentals: 5, days: 15 },
-      { key: '2025-12', name: 'Dec 25', baseINR: 19500, rentals: 3, days: 9 },
-      { key: '2026-01', name: 'Jan 26', baseINR: 42000, rentals: 6, days: 18 },
-      { key: '2026-02', name: 'Feb 26', baseINR: 38000, rentals: 5, days: 16 },
-      { key: '2026-03', name: 'Mar 26', baseINR: 52500, rentals: 7, days: 22 },
-      { key: '2026-04', name: 'Apr 26', baseINR: 64000, rentals: 8, days: 24 },
-      { key: '2026-05', name: 'May 26', baseINR: 48000, rentals: 6, days: 19 },
-      { key: '2026-06', name: 'Jun 26', baseINR: 59000, rentals: 7, days: 21 },
-      { key: '2026-07', name: 'Jul 26', baseINR: 73000, rentals: 9, days: 26 },
-      { key: '2026-08', name: 'Aug 26', baseINR: 81000, rentals: 10, days: 28 },
-      { key: '2026-09', name: 'Sep 26', baseINR: 68500, rentals: 8, days: 23 },
-    ];
-
-    // Merge any live rentals recorded in app state for owned equipment
-    const liveRentalsOnOwned = rentals.filter(r => ownedEquipmentIds.includes(r.equipment.id));
-    
-    // Create map of months
+    const count = timeRange === '6m' ? 6 : 12;
+    const now = new Date();
     const map: Record<string, MonthlyData> = {};
-    months12.forEach(m => {
-      map[m.key] = {
-        monthKey: m.key,
-        monthName: m.name,
-        earningsINR: m.baseINR,
-        rentalsCount: m.rentals,
-        daysRented: m.days
-      };
+    for (let i = count - 1; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      map[key] = { monthKey: key, monthName: d.toLocaleString('en-US', { month: 'short', year: '2-digit' }), earningsINR: 0, rentalsCount: 0, daysRented: 0 };
+    }
+    completedOwned.forEach(r => {
+      if (selectedEquipmentFilter !== 'all' && String(r.equipment?.id) !== selectedEquipmentFilter) return;
+      const key = (r.endDate || r.startDate || '').slice(0, 7);
+      const m = map[key];
+      if (!m) return;
+      const days = Math.max(1, Math.round((Date.parse(r.endDate) - Date.parse(r.startDate)) / 86400000));
+      m.earningsINR += r.totalCost || 0;
+      m.rentalsCount += 1;
+      m.daysRented += Number.isFinite(days) ? days : 1;
     });
-
-    // Add live bookings to current month (Sep 2026)
-    liveRentalsOnOwned.forEach(r => {
-      const start = r.startDate || '2026-09-01';
-      const key = start.slice(0, 7);
-      if (map[key]) {
-        map[key].earningsINR += r.totalCost;
-        map[key].rentalsCount += 1;
-        map[key].daysRented += 3;
-      } else if (map['2026-09']) {
-        map['2026-09'].earningsINR += r.totalCost;
-        map['2026-09'].rentalsCount += 1;
-        map['2026-09'].daysRented += 3;
-      }
-    });
-
-    const fullList = Object.values(map);
-    return timeRange === '6m' ? fullList.slice(6) : fullList;
-  }, [timeRange, rentals, ownedEquipmentIds]);
+    return Object.values(map);
+  }, [timeRange, completedOwned, selectedEquipmentFilter]);
 
   // Safe currency conversion helper (supports both 83 and 1/83 rates)
   const toUSD = (inr: number) => {
@@ -246,78 +200,43 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
     return `₹${inrAmount.toLocaleString()}`;
   };
 
-  // Sample payout breakdown records
+  // Recent completed rentals (real data)
   const recentPayoutRecords = useMemo(() => {
-    return [
-      {
-        id: 'PAY-8921',
-        equipmentName: ownedEquipment[0]?.name || 'John Deere 5050D Tractor',
-        renterName: 'Vikram Singh',
-        dates: 'Sep 14 - Sep 19, 2026',
-        days: 5,
-        grossINR: (ownedEquipment[0]?.price || 4200) * 5,
-        platformFeeINR: Math.round(((ownedEquipment[0]?.price || 4200) * 5) * 0.02),
-        netINR: Math.round(((ownedEquipment[0]?.price || 4200) * 5) * 0.98),
-        status: 'Completed',
-        payoutMethod: 'HDFC Direct Transfer ••4819',
-        date: 'Sep 20, 2026'
-      },
-      {
-        id: 'PAY-8904',
-        equipmentName: ownedEquipment[1]?.name || 'Heavy Duty Disc Harrow',
-        renterName: 'Kuldeep Brar',
-        dates: 'Sep 06 - Sep 09, 2026',
-        days: 3,
-        grossINR: (ownedEquipment[1]?.price || 1700) * 3,
-        platformFeeINR: Math.round(((ownedEquipment[1]?.price || 1700) * 3) * 0.02),
-        netINR: Math.round(((ownedEquipment[1]?.price || 1700) * 3) * 0.98),
-        status: 'Completed',
-        payoutMethod: 'HDFC Direct Transfer ••4819',
-        date: 'Sep 10, 2026'
-      },
-      {
-        id: 'PAY-8872',
-        equipmentName: ownedEquipment[0]?.name || 'John Deere 5050D Tractor',
-        renterName: 'Harpreet Kaur',
-        dates: 'Aug 22 - Aug 27, 2026',
-        days: 5,
-        grossINR: (ownedEquipment[0]?.price || 4200) * 5,
-        platformFeeINR: Math.round(((ownedEquipment[0]?.price || 4200) * 5) * 0.02),
-        netINR: Math.round(((ownedEquipment[0]?.price || 4200) * 5) * 0.98),
-        status: 'Completed',
-        payoutMethod: 'HDFC Direct Transfer ••4819',
-        date: 'Aug 28, 2026'
-      },
-      {
-        id: 'PAY-8840',
-        equipmentName: ownedEquipment[0]?.name || 'Precision Seed Drill',
-        renterName: 'Devendra Yadav',
-        dates: 'Aug 10 - Aug 14, 2026',
-        days: 4,
-        grossINR: 2900 * 4,
-        platformFeeINR: Math.round((2900 * 4) * 0.02),
-        netINR: Math.round((2900 * 4) * 0.98),
-        status: 'Completed',
-        payoutMethod: 'HDFC Direct Transfer ••4819',
-        date: 'Aug 15, 2026'
-      }
-    ];
-  }, [ownedEquipment]);
+    return [...completedOwned]
+      .sort((x, y) => (y.endDate || '').localeCompare(x.endDate || ''))
+      .slice(0, 10)
+      .map(r => {
+        const days = Math.max(1, Math.round((Date.parse(r.endDate) - Date.parse(r.startDate)) / 86400000)) || 1;
+        return {
+          id: r.id.slice(-8).toUpperCase(),
+          equipmentName: r.equipment?.name || 'Equipment',
+          renterName: r.renterName || 'Renter',
+          dates: `${r.startDate} → ${r.endDate}`,
+          days,
+          grossINR: r.totalCost || 0,
+          platformFeeINR: 0,
+          netINR: r.totalCost || 0,
+          status: 'Completed',
+          date: r.endDate
+        };
+      });
+  }, [completedOwned]);
 
   // Export CSV Report
   const handleExportCSV = () => {
     const headers = ['Payout ID', 'Equipment', 'Renter', 'Rental Dates', 'Days', 'Gross Amount', 'Platform Fee', 'Net Payout', 'Status', 'Date'];
+    const safe = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? "'" + v : v).replace(/"/g, '""')}"`;
     const rows = recentPayoutRecords.map(r => [
-      r.id,
-      `"${r.equipmentName}"`,
-      `"${r.renterName}"`,
-      `"${r.dates}"`,
+      safe(r.id),
+      safe(r.equipmentName),
+      safe(r.renterName),
+      safe(r.dates),
       r.days,
-      currency === 'USD' ? Math.round(r.grossINR * exchangeRate) : r.grossINR,
-      currency === 'USD' ? Math.round(r.platformFeeINR * exchangeRate) : r.platformFeeINR,
-      currency === 'USD' ? Math.round(r.netINR * exchangeRate) : r.netINR,
-      r.status,
-      r.date
+      currency === 'USD' ? toUSD(r.grossINR) : r.grossINR,
+      currency === 'USD' ? toUSD(r.platformFeeINR) : r.platformFeeINR,
+      currency === 'USD' ? toUSD(r.netINR) : r.netINR,
+      safe(r.status),
+      safe(r.date)
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
@@ -345,7 +264,7 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
               Rental Earnings Dashboard
             </h1>
             <p className="text-stone-300 text-sm sm:text-base max-w-xl">
-              Track monthly equipment rental income, booking frequency, and direct payouts to your bank account.
+              Track monthly equipment rental income and booking frequency from your completed rentals.
             </p>
           </div>
 
@@ -375,8 +294,7 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
             <span>Logged in as owner: <strong className="text-white">{user.displayName || user.email || 'Farm Machinery Owner'}</strong></span>
           </div>
           <div className="flex items-center gap-4">
-            <span>Direct Payouts: <strong className="text-emerald-300">Active (Next payout scheduled Oct 01)</strong></span>
-            <span>Platform Fee: <strong className="text-white">2.0%</strong></span>
+            <span>Income counts rentals you have marked as <strong className="text-emerald-300">completed</strong></span>
           </div>
         </div>
       </div>
@@ -495,14 +413,14 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
           </div>
           <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
             <TrendingUp size={14} />
-            <span>+{momGrowth}% from previous period</span>
+            <span>{momGrowth >= 0 ? '+' : ''}{momGrowth}% vs previous month</span>
           </div>
         </div>
 
         {/* This Month's Income */}
         <div className="bg-white rounded-2xl p-5 border border-stone-200/90 shadow-sm hover:shadow-md transition-shadow">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider">Current Month (Sep 2026)</span>
+            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider">Current Month ({currentMonthData?.monthName})</span>
             <div className="p-2 rounded-xl bg-amber-50 text-amber-700">
               <Calendar size={20} />
             </div>
@@ -542,10 +460,7 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
           <div className="text-3xl font-black text-stone-900 mb-1">
             {ownedEquipment.length} {ownedEquipment.length === 1 ? 'Item' : 'Items'}
           </div>
-          <div className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
-            <CheckCircle2 size={13} />
-            <span>All machinery verified & insured</span>
-          </div>
+          <div className="text-xs text-stone-500 font-medium">Your active listings</div>
         </div>
       </div>
 
@@ -628,7 +543,7 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
               margin={{ top: 20, right: 10, left: 10, bottom: 20 }}
               onMouseMove={(state) => {
                 if (state.activeTooltipIndex !== undefined) {
-                  setHoveredBarIndex(state.activeTooltipIndex);
+                  setHoveredBarIndex(Number(state.activeTooltipIndex));
                 }
               }}
               onMouseLeave={() => setHoveredBarIndex(null)}
@@ -643,6 +558,8 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
                 dy={8}
               />
               <YAxis
+                domain={[0, (max: number) => Math.max(max, chartMetric === 'volume' ? 4 : 1000)]}
+                allowDecimals={false}
                 stroke="#78716c"
                 fontSize={12}
                 tickLine={false}
@@ -836,15 +753,11 @@ export const RentalEarningsDashboard: React.FC<RentalEarningsDashboardProps> = (
             </table>
           </div>
 
-          <div className="mt-5 pt-4 border-t border-stone-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-stone-500">
-            <span className="flex items-center gap-1.5">
-              <Building2 size={14} className="text-stone-400" />
-              <span>Primary account: HDFC Bank (IFSC: HDFC0001824)</span>
-            </span>
-            <span className="text-emerald-700 font-semibold">
-              Automatic deposit every Monday
-            </span>
-          </div>
+          {recentPayoutRecords.length === 0 && (
+            <p className="mt-5 pt-4 border-t border-stone-100 text-sm text-stone-500 text-center">
+              No completed rentals yet. Earnings will appear here once a booking is marked completed.
+            </p>
+          )}
         </div>
       </div>
     </div>

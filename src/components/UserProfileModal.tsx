@@ -45,6 +45,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   // Password Management States
   const [showPasswordSection, setShowPasswordSection] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -61,6 +62,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setSaveSuccess('');
       setErrorMsg('');
       setConfirmClear(false);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setPasswordSuccess('');
@@ -89,8 +91,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     setIsUpdatingPassword(true);
     try {
-      await updateUserPassword(user.email || user.uid, newPassword);
-      setPasswordSuccess('Strong password created & saved securely!');
+      await updateUserPassword(currentPassword, newPassword);
+      setPasswordSuccess('Password updated. Other devices have been signed out.');
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setTimeout(() => {
@@ -112,16 +115,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setErrorMsg('Full name cannot be empty.');
       return;
     }
-    if (!email.trim() || !email.includes('@')) {
-      setErrorMsg('Please enter a valid Gmail / Email address.');
-      return;
-    }
 
     setIsSaving(true);
     try {
       const updated = await updateManualUserProfile(user.uid, {
         displayName: name.trim(),
-        email: email.trim().toLowerCase(),
         phone: phone.trim(),
         address: address.trim()
       });
@@ -289,21 +287,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             {/* Gmail / Email Field */}
             <div>
               <label className="block text-xs font-bold text-stone-600 uppercase tracking-wider mb-1.5">
-                Gmail / Email Address
+                Email Address
               </label>
               <div className="relative">
                 <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
                 <input 
                   type="email"
-                  required
+                  readOnly
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="farmer@gmail.com"
-                  className="w-full pl-10 pr-4 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-stone-900 text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-green-500/20 focus:border-green-600 transition-all"
+                  placeholder="farmer@example.com"
+                  className="w-full pl-10 pr-4 py-2.5 bg-stone-100 text-stone-500 cursor-not-allowed border border-stone-300 rounded-xl text-stone-900 text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-green-500/20 focus:border-green-600 transition-all"
                 />
               </div>
               <p className="text-[10px] text-stone-400 mt-1">
-                Used for FarmShare verification codes, booking confirmations, and machinery receipts.
+                Your sign-in email. It can't be changed here because it is verified by email code.
               </p>
             </div>
 
@@ -406,6 +403,23 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <span>{passwordError}</span>
                   </div>
                 )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wider mb-1">
+                    Current Password
+                  </label>
+                  <div className="relative">
+                    <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => { setCurrentPassword(e.target.value); setPasswordError(''); }}
+                      placeholder="Leave empty if you signed up with Google"
+                      className="w-full pl-9 pr-3 py-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-green-500/20 focus:border-green-600"
+                    />
+                  </div>
+                </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wider mb-1">
