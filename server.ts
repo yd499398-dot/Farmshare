@@ -56,7 +56,9 @@ app.set("trust proxy", 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 const DEV_ORIGINS = ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173", "http://127.0.0.1:3000"];
-const allowedOrigins = new Set([...CORS_ORIGINS, ...(IS_PROD ? [] : DEV_ORIGINS)]);
+// Origins used by the installed Android app (Capacitor WebView). Only code bundled inside the app runs there.
+const APP_ORIGINS = ["https://localhost", "capacitor://localhost"];
+const allowedOrigins = new Set([...CORS_ORIGINS, ...APP_ORIGINS, ...(IS_PROD ? [] : DEV_ORIGINS)]);
 app.use(
   cors({
     origin: (origin, cb) => {

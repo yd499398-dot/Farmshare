@@ -1,0 +1,14 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.vscode/
+*.pem
+*.key
+.test-server.mjs
+*.jks
+*.keystore
+keystore.b64
